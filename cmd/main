@@ -1,0 +1,339 @@
+#!/bin/bash
+# Ghost 下载器 · 生命周期脚本
+# 用法: main prepare | start | stop | status
+# 退出码: start/stop 成功 0 失败 1；status 运行中 0、未运行 3
+
+APPNAME="${TRIM_APPNAME:-ghost-downloader}"
+APPDEST="${TRIM_APPDEST:-/var/apps/${APPNAME}/target}"
+PKGVAR="${TRIM_PKGVAR:-/var/apps/${APPNAME}/var}"
+APPDEST_VOL="${TRIM_APPDEST_VOL:-}"
+
+INFO_LOG="${PKGVAR}/info.log"
+GDDIR="${PKGVAR}/gd"
+GDHOME="${PKGVAR}/gdhome"
+GD_BIN="${GDDIR}/Ghost-Downloader-3.bin"
+GD_CLI="${PKGVAR}/bin/ghd"
+GD_LOG="${PKGVAR}/gd.log"
+CONSOLE_LOG="${PKGVAR}/console.log"
+GD_PID_FILE="${PKGVAR}/gd.pid"
+CONSOLE_PID_FILE="${PKGVAR}/console.pid"
+SOCKET="${APPDEST}/app.sock"
+PAYLOAD="${APPDEST}/payload/gd.tar.xz"
+PAYLOAD_VERSION_FILE="${APPDEST}/payload/VERSION"
+XVNC_BIN="$(command -v Xvnc 2>/dev/null || true)"
+XVNC_DISPLAY=":21"      # 别用 :1，飞牛浏览器(fygo-browser)的会话占着它
+XVNC_PORT="5921"
+XVNC_PID_FILE="${PKGVAR}/xvnc.pid"
+XVNC_LOG="${PKGVAR}/xvnc.log"
+XVNC_GEOMETRY="${GHD_DESKTOP_GEOMETRY:-1440x900}"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${INFO_LOG}" 2>/dev/null
+}
+
+fail() {
+    log_msg "ERROR: $1"
+    echo "$1" >> "${TRIM_TEMP_LOGFILE:-${INFO_LOG}}" 2>/dev/null
+    exit 1
+}
+
+download_dir() {
+    local first="${TRIM_DATA_SHARE_PATHS%%:*}"
+    if [ -n "${first}" ] && [ -d "${first}" ]; then
+        echo "${first}"
+        return
+    fi
+    mkdir -p "${PKGVAR}/downloads" 2>/dev/null
+    echo "${PKGVAR}/downloads"
+}
+
+check_process() {
+    local pid=$1
+    [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null
+}
+
+# pid 文件可能指向已经退出的尝试，按可执行文件路径兜底找真正的引擎进程
+engine_pids() {
+    pgrep -f "^${GD_BIN}" 2>/dev/null || true
+}
+
+console_pids() {
+    pgrep -f "server/main.py ${SOCKET}" 2>/dev/null || true
+}
+
+read_pid() {
+    [ -r "$1" ] && head -n 1 "$1" | tr -d '[:space:]'
+}
+
+seed_config() {
+    local cfg_dir="${GDHOME}/.local/share/GhostDownloader"
+    mkdir -p "${cfg_dir}" || fail "无法创建配置目录 ${cfg_dir}"
+    local dl
+    dl="$(download_dir)"
+    local geom="0,0,0,0"
+    if [ -n "${GHD_DISPLAY:-}" ]; then
+        # 桌面模式：让 GD 窗口直接铺满虚拟屏（1440x900 的 4px 留白防被裁）
+        geom="0,0,${XVNC_GEOMETRY%x*},${XVNC_GEOMETRY#*x}"
+        geom="0,0,$(( ${XVNC_GEOMETRY%x*} - 8 )),$(( ${XVNC_GEOMETRY#*x} - 8 ))"
+    fi
+    mkdir -p "${dl}" 2>/dev/null
+    # 幂等合并（不是覆盖）：补齐无头运行必须的设置，保留用户改过的其它项
+    python3 - "${cfg_dir}/UserConfig.json" "${dl}" "${geom}" <<'PYCODE' || fail "写入初始配置失败"
+import json
+import os
+import sys
+
+path, folder, geom = sys.argv[1], sys.argv[2], sys.argv[3]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path, encoding="utf-8") as fp:
+            data = json.load(fp)
+    except (OSError, ValueError):
+        data = {}
+if not isinstance(data, dict):
+    data = {}
+
+software = data.setdefault("Software", {})
+software["HasCompletedOobe"] = True          # 无头环境没有窗口可点，向导必须算作已完成
+# 这三项强制覆盖：无头环境里它们是噪音，甚至会和 fpk 固定的运行时版本打架
+software["CheckUpdateAtStartUp"] = False
+software["ClipboardListener"] = False
+software["ClipboardRequest"] = False
+
+general = data.setdefault("GeneralDownload", {})
+general.setdefault("DownloadFolder", folder)
+
+if geom and geom != "0,0,0,0":
+    data.setdefault("Software", {})["Geometry"] = geom
+
+with open(path, "w", encoding="utf-8") as fp:
+    json.dump(data, fp, ensure_ascii=False, indent=4)
+PYCODE
+    log_msg "配置已就绪（下载目录 ${dl}，无头模式，关闭自动更新与剪贴板监听）"
+}
+
+payload_version() {
+    if [ -r "${PAYLOAD_VERSION_FILE}" ]; then
+        head -n 1 "${PAYLOAD_VERSION_FILE}" | tr -d '[:space:]'
+    else
+        echo "unknown"
+    fi
+}
+
+prepare() {
+    mkdir -p "${GDDIR}" "${GDHOME}" "${PKGVAR}/bin" "${GDHOME}/run" \
+        "${GDHOME}/.local/share" 2>/dev/null
+    # 标记里同时带上"应用版本 + 运行时版本"，这样只换 tar.xz 也能触发重新解压
+    local want="${TRIM_APPVER:-unknown}:$(payload_version 2>/dev/null || echo unknown)"
+    local have=""
+    [ -f "${GDDIR}/.version" ] && have="$(cat "${GDDIR}/.version" 2>/dev/null)"
+    if [ ! -x "${GD_BIN}" ] || [ "${have}" != "${want}" ]; then
+        [ -f "${PAYLOAD}" ] || fail "应用包缺少运行时文件 ${PAYLOAD}"
+        log_msg "解压 Ghost Downloader 运行时 (${want}) ..."
+        rm -rf "${GDDIR}"
+        mkdir -p "${GDDIR}" || fail "无法创建 ${GDDIR}"
+        tar -xJf "${PAYLOAD}" -C "${GDDIR}" >> "${INFO_LOG}" 2>&1 || fail "解压运行时失败（磁盘空间不足？）"
+        chmod +x "${GD_BIN}" 2>/dev/null
+        printf '%s' "${want}" > "${GDDIR}/.version"
+        [ -x "${GD_BIN}" ] || fail "运行时解压后不可执行"
+    fi
+    ln -sfn "${GD_BIN}" "${GD_CLI}" || fail "无法创建 ghd 命令链接"
+    seed_config
+    log_msg "运行时就绪: ${GD_BIN}（共享目录=${TRIM_DATA_SHARE_PATHS:-无}；授权目录=${TRIM_DATA_ACCESSIBLE_PATHS:-无}）"
+    return 0
+}
+
+vnc_listening() {
+    (exec 3<>/dev/tcp/127.0.0.1/"${XVNC_PORT}") >/dev/null 2>&1 && return 0
+    return 1
+}
+
+start_xvnc() {
+    if [ -z "${XVNC_BIN}" ]; then
+        log_msg "系统没有 Xvnc，桌面界面不可用（继续用无头模式）"
+        return 1
+    fi
+    if check_process "$(read_pid "${XVNC_PID_FILE}")" && vnc_listening; then
+        log_msg "虚拟桌面已在运行 ${XVNC_DISPLAY}（VNC ${XVNC_PORT}）"
+        return 0
+    fi
+    local num="${XVNC_DISPLAY#:}"
+    # 只清理自己这个显示号残留的锁，绝不碰别人的显示
+    if [ -S "/tmp/.X11-unix/X${num}" ] && ! pgrep -f "Xvnc ${XVNC_DISPLAY} " >/dev/null 2>&1; then
+        rm -f "/tmp/.X11-unix/X${num}" "/tmp/.X${num}-lock" 2>/dev/null
+    fi
+    log_msg "启动虚拟桌面 ${XVNC_DISPLAY} ${XVNC_GEOMETRY} …"
+    "${XVNC_BIN}" "${XVNC_DISPLAY}" \
+        -geometry "${XVNC_GEOMETRY}" -depth 24 \
+        -SecurityTypes None -AlwaysShared -localhost -rfbport "${XVNC_PORT}" \
+        -nolisten tcp >> "${XVNC_LOG}" 2>&1 &
+    echo $! > "${XVNC_PID_FILE}"
+    local waited=0
+    while [ "${waited}" -lt 20 ]; do
+        sleep 1
+        waited=$((waited + 1))
+        if vnc_listening; then
+            log_msg "虚拟桌面就绪（${waited}s）"
+            return 0
+        fi
+        check_process "$(read_pid "${XVNC_PID_FILE}")" || break
+    done
+    log_msg "虚拟桌面启动失败，回退无头模式（详见 ${XVNC_LOG}）"
+    tail -n 10 "${XVNC_LOG}" >> "${INFO_LOG}" 2>/dev/null
+    return 1
+}
+
+start_gd() {
+    local existing
+    existing="$(engine_pids | head -n 1)"
+    if [ -n "${existing}" ]; then
+        echo "${existing}" > "${GD_PID_FILE}"
+        log_msg "下载引擎已在运行 pid=${existing}"
+        return 0
+    fi
+    log_msg "启动下载引擎 ..."
+    cd "${GDDIR}" || fail "无法进入 ${GDDIR}"
+    # umask 022：让下载产物是 755/644，方便文件管理器和 Jellyfin 读取
+    umask 022
+    env HOME="${GDHOME}" QT_QPA_PLATFORM=offscreen XDG_RUNTIME_DIR="${GDHOME}/run" \
+        LANG="${LANG:-C.UTF-8}" \
+        "${GD_BIN}" --silence >> "${GD_LOG}" 2>&1 &
+    echo $! > "${GD_PID_FILE}"
+    # 就绪判据：ghd 能拿到 JSON 响应（首启要加载全部 FeaturePack，约 5-15s）
+    local waited=0
+    local ready=0
+    while [ "${waited}" -lt 60 ]; do
+        sleep 1
+        waited=$((waited + 1))
+        if ! check_process "$(read_pid "${GD_PID_FILE}")"; then
+            log_msg "下载引擎进程已退出，详见 ${GD_LOG}"
+            tail -n 20 "${GD_LOG}" >> "${INFO_LOG}" 2>/dev/null
+            return 1
+        fi
+        if [ "${waited}" -ge 5 ] && timeout 8 env HOME="${GDHOME}" QT_QPA_PLATFORM=offscreen \
+                "${GD_CLI}" tasks >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+    done
+    if [ "${ready}" != "1" ]; then
+        log_msg "下载引擎未在预期时间内就绪（进程仍在运行），详见 ${GD_LOG}"
+        return 1
+    fi
+    log_msg "下载引擎已就绪 pid=$(read_pid "${GD_PID_FILE}")（${waited}s，$(timeout 15 env HOME="${GDHOME}" QT_QPA_PLATFORM=offscreen "${GD_CLI}" --version 2>/dev/null | head -n 1)）"
+    return 0
+}
+
+start_console() {
+    local existing
+    existing="$(console_pids | head -n 1)"
+    if [ -n "${existing}" ]; then
+        echo "${existing}" > "${CONSOLE_PID_FILE}"
+        log_msg "控制台已在运行 pid=${existing}"
+        return 0
+    fi
+    rm -f "${SOCKET}" 2>/dev/null
+    log_msg "启动网页控制台 ..."
+    env GHD_CLI="${GD_CLI}" \
+        GHD_HOME="${GDHOME}" \
+        GHD_PID="${GD_PID_FILE}" \
+        GHD_LOG="${GD_LOG}" \
+        GHD_PREFIX="/app/${APPNAME}" \
+        GHD_DOWNLOAD_DIR="$(download_dir)" \
+        GHD_GDDIR="${GDDIR}" \
+        GHD_DISPLAY="${GHD_DISPLAY:-}" \
+        GHD_VNC_PORT="${XVNC_PORT}" \
+        GHD_PKVAR="${PKGVAR}" \
+        TRIM_DATA_ACCESSIBLE_PATHS="${TRIM_DATA_ACCESSIBLE_PATHS:-}" \
+        python3 "${APPDEST}/server/main.py" "${SOCKET}" >> "${CONSOLE_LOG}" 2>&1 &
+    echo $! > "${CONSOLE_PID_FILE}"
+    local waited=0
+    while [ "${waited}" -lt 30 ]; do
+        if [ -S "${SOCKET}" ]; then
+            log_msg "网页控制台已启动 pid=$(read_pid "${CONSOLE_PID_FILE}") socket=${SOCKET}"
+            return 0
+        fi
+        check_process "$(read_pid "${CONSOLE_PID_FILE}")" || break
+        sleep 1
+        waited=$((waited + 1))
+    done
+    log_msg "网页控制台启动失败，详见 ${CONSOLE_LOG}"
+    tail -n 20 "${CONSOLE_LOG}" >> "${INFO_LOG}" 2>/dev/null
+    return 1
+}
+
+stop_process() {
+    local pid_file=$1
+    local pid extra=""
+    pid="$(read_pid "${pid_file}")"
+    # 兜底：pid 文件不准时，按进程命令行找同类进程
+    case "${pid_file}" in
+        *console*) extra="$(console_pids)" ;;
+        *gd*) extra="$(engine_pids)" ;;
+    esac
+    for other in ${extra}; do
+        [ "${other}" = "${pid}" ] && continue
+        log_msg "停止残留进程 pid=${other}"
+        kill -TERM "${other}" 2>/dev/null
+    done
+    if check_process "${pid}"; then
+        log_msg "停止 pid=${pid} ($(basename "${pid_file}"))"
+        kill -TERM "${pid}" 2>/dev/null
+        local count=0
+        while check_process "${pid}" && [ "${count}" -lt 10 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+        if check_process "${pid}"; then
+            log_msg "强制结束 pid=${pid}"
+            kill -KILL "${pid}" 2>/dev/null
+        fi
+    fi
+    rm -f "${pid_file}" 2>/dev/null
+}
+
+restart_console() {
+    log_msg "配置变更：重启网页控制台以载入新的授权目录"
+    stop_process "${CONSOLE_PID_FILE}"
+    rm -f "${SOCKET}" 2>/dev/null
+    sleep 1
+    start_console || return 1
+    return 0
+}
+
+case "$1" in
+restart-console)
+    restart_console
+    exit $?
+    ;;
+prepare)
+    prepare
+    exit 0
+    ;;
+start)
+    prepare || exit 1
+    # 桌面会话（Xvnc）由网页控制台按需拉起，应用启动时保持无头，省内存
+    export GHD_DISPLAY=""
+    start_gd || exit 1
+    start_console || exit 1
+    exit 0
+    ;;
+stop)
+    stop_process "${CONSOLE_PID_FILE}"
+    rm -f "${SOCKET}" 2>/dev/null
+    stop_process "${GD_PID_FILE}"
+    stop_process "${XVNC_PID_FILE}"   # 按需会话可能还开着
+    log_msg "已停止"
+    exit 0
+    ;;
+status)
+    if check_process "$(read_pid "${CONSOLE_PID_FILE}")" && check_process "$(read_pid "${GD_PID_FILE}")"; then
+        exit 0
+    fi
+    exit 3
+    ;;
+*)
+    exit 1
+    ;;
+esac

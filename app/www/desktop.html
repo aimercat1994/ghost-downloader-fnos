@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ghost 下载器 · 桌面界面</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; background: #0a0d11; overflow: hidden; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; background: #11151b; }
+  /* 悬浮钮（折叠态） */
+  .fab { position: fixed; right: 20px; bottom: 20px; z-index: 10; font: 13px/1.4 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  .fab-btn {
+    width: 42px; height: 42px; border-radius: 50%;
+    display: grid; place-items: center; position: relative;
+    background: rgba(12, 16, 21, .78);
+    border: 1px solid rgba(255, 255, 255, .16);
+    color: #e9eef3; cursor: pointer;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+    opacity: .62; transition: opacity .16s, transform .12s, background .16s;
+  }
+  .fab-btn:hover, .fab-btn:focus-visible { opacity: 1; background: rgba(20, 26, 33, .92); }
+  .fab-btn:active { transform: scale(.96); }
+  .fab-btn svg { width: 18px; height: 18px; }
+  .fab .dot {
+    position: absolute; right: 6px; top: 6px;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #7f8b99; box-shadow: 0 0 0 2px rgba(12, 16, 21, .9);
+  }
+  .fab .dot.on { background: #4fe3c1; box-shadow: 0 0 0 2px rgba(12, 16, 21, .9), 0 0 8px rgba(79, 227, 193, .6); }
+
+  /* 弹出菜单 */
+  .fab-menu {
+    position: absolute; right: 0; bottom: 52px;
+    min-width: 186px; padding: 6px;
+    background: rgba(14, 18, 23, .96);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 11px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .45);
+    backdrop-filter: blur(10px);
+    animation: fab-in .14s ease both;
+  }
+  .fab-menu[hidden] { display: none; }
+  .fab-menu .status {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px 8px; margin-bottom: 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, .1);
+    color: #97a3b1; font-size: 11.5px;
+  }
+  .fab-menu .status .dot { position: static; width: 6px; height: 6px; box-shadow: none; }
+  .fab-menu a, .fab-menu button {
+    display: block; width: 100%; text-align: left;
+    padding: 7px 8px; border-radius: 7px;
+    color: #e9eef3; text-decoration: none; font: inherit;
+    background: none; border: 0; cursor: pointer;
+  }
+  .fab-menu a:hover, .fab-menu button:hover { background: rgba(255, 255, 255, .09); }
+  .fab-menu .danger { color: #fb9093; }
+  .fab-menu .group { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 4px 8px; border-bottom: 1px solid rgba(255,255,255,.1); margin-bottom: 4px; }
+  .fab-menu .group-label { width: 100%; font-size: 11px; color: #7f8b99; padding: 2px 4px; }
+  .fab-menu .group button {
+    flex: 1 1 calc(50% - 4px); text-align: center;
+    padding: 5px 6px; border-radius: 6px; font-size: 12px;
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+  }
+  .fab-menu .group button[aria-pressed="true"] {
+    border-color: rgba(79,227,193,.5); background: rgba(79,227,193,.16); color: #b9f6e6; font-weight: 600;
+  }
+  @keyframes fab-in { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: none; } }
+
+  .tip {
+    position: fixed; inset: 0; display: none; place-items: center; z-index: 8;
+    color: #97a3b1; font: 13px/1.7 -apple-system, "PingFang SC", system-ui, sans-serif;
+    text-align: center; padding: 24px;
+  }
+  .tip.show { display: grid; }
+</style>
+</head>
+<body>
+<div class="fab" id="fab">
+  <div class="fab-menu" id="fabMenu" hidden>
+    <div class="status"><span class="dot" id="dot"></span><span id="state">连接桌面…</span></div>
+    <div class="group" id="qualityGroup">
+      <span class="group-label">画质</span>
+      <button type="button" data-quality="fit" aria-pressed="true">适应窗口</button>
+      <button type="button" data-quality="original" aria-pressed="false">原始大小</button>
+      <button type="button" data-quality="smooth" aria-pressed="false">流畅</button>
+      <button type="button" data-quality="sharp" aria-pressed="false">高清</button>
+    </div>
+    <a href=".." id="back">← 返回控制台</a>
+    <button type="button" id="fit">适配窗口大小</button>
+    <button type="button" id="reload">重连桌面</button>
+    <button type="button" id="exit" class="danger">退出桌面会话</button>
+  </div>
+  <button class="fab-btn" id="fabBtn" type="button" aria-expanded="false" aria-controls="fabMenu" title="桌面菜单">
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="2.6" y="3.6" width="14.8" height="10.4" rx="2"/>
+      <path d="M7 17h6"/><path d="M10 14v3"/>
+    </svg>
+    <span class="dot" id="dotDot"></span>
+  </button>
+</div>
+<div class="tip" id="tip"></div>
+<iframe id="view" allow="clipboard-read; clipboard-write"></iframe>
+
+<script>
+  // 网关前缀可能不同（/app/ghost-downloader），从当前地址推出来
+  const BASE = (() => {
+    const p = location.pathname.replace(/\/+$/, "");
+    return p.slice(0, p.lastIndexOf("/") + 1);   // .../app/ghost-downloader/
+  })();
+  const WS_PATH = `${BASE}desktop/ws`;
+  const VIEW_PARAMS = "autoconnect=1&reconnect=1&reconnect_delay=1500&view_clip=1&show_dot=1";
+
+  /* 画质预设：等价于飞牛浏览器那种"预设画质"选项。
+     适应窗口 = 等比缩放到窗口；原始大小 = 1:1 裁切；流畅/高清 = 质量与压缩档位。 */
+  const QUALITY_PRESETS = {
+    fit:      { label: "适应窗口", params: "&resize=scale&quality=6&compression=2" },
+    original: { label: "原始大小", params: "&resize=off&view_clip=1&quality=6&compression=2" },
+    smooth:   { label: "流畅",     params: "&resize=scale&quality=3&compression=1" },
+    sharp:    { label: "高清",     params: "&resize=scale&quality=9&compression=7" },
+  };
+  let quality = (() => {
+    try { return localStorage.getItem("gd-quality") || "fit"; } catch (e) { return "fit"; }
+  })();
+  if (!QUALITY_PRESETS[quality]) quality = "fit";
+  const viewUrl = () => `${BASE}novnc/vnc.html?${VIEW_PARAMS}`
+    + QUALITY_PRESETS[quality].params
+    + `&path=${encodeURIComponent(WS_PATH)}&v=${Date.now()}`;
+
+  const NOVNC_ASSETS = ["novnc/app/error-handler.js", "novnc/app/images/alt.svg", "novnc/app/images/clipboard.svg", "novnc/app/images/connect.svg", "novnc/app/images/ctrl.svg", "novnc/app/images/ctrlaltdel.svg", "novnc/app/images/disconnect.svg", "novnc/app/images/drag.svg", "novnc/app/images/error.svg", "novnc/app/images/esc.svg", "novnc/app/images/expander.svg", "novnc/app/images/fullscreen.svg", "novnc/app/images/handle.svg", "novnc/app/images/handle_bg.svg", "novnc/app/images/icons/novnc-icon-sm.svg", "novnc/app/images/icons/novnc-icon.svg", "novnc/app/images/icons/novnc-ios-120.png", "novnc/app/images/icons/novnc-ios-152.png", "novnc/app/images/icons/novnc-ios-167.png", "novnc/app/images/icons/novnc-ios-180.png", "novnc/app/images/icons/novnc-ios-40.png", "novnc/app/images/icons/novnc-ios-58.png", "novnc/app/images/icons/novnc-ios-60.png", "novnc/app/images/icons/novnc-ios-80.png", "novnc/app/images/icons/novnc-ios-87.png", "novnc/app/images/icons/novnc-ios-icon.svg", "novnc/app/images/info.svg", "novnc/app/images/keyboard.svg", "novnc/app/images/power.svg", "novnc/app/images/settings.svg", "novnc/app/images/tab.svg", "novnc/app/images/toggleextrakeys.svg", "novnc/app/images/warning.svg", "novnc/app/images/windows.svg", "novnc/app/locale/cs.json", "novnc/app/locale/de.json", "novnc/app/locale/el.json", "novnc/app/locale/es.json", "novnc/app/locale/fr.json", "novnc/app/locale/it.json", "novnc/app/locale/ja.json", "novnc/app/locale/ko.json", "novnc/app/locale/nl.json", "novnc/app/locale/pl.json", "novnc/app/locale/pt_BR.json", "novnc/app/locale/ru.json", "novnc/app/locale/sv.json", "novnc/app/locale/tr.json", "novnc/app/locale/zh_CN.json", "novnc/app/locale/zh_TW.json", "novnc/app/localization.js", "novnc/app/sounds/bell.oga", "novnc/app/styles/Orbitron700.ttf", "novnc/app/styles/Orbitron700.woff", "novnc/app/styles/base.css", "novnc/app/styles/constants.css", "novnc/app/styles/input.css", "novnc/app/ui.js", "novnc/app/webutil.js", "novnc/core/base64.js", "novnc/core/crypto/aes.js", "novnc/core/crypto/bigint.js", "novnc/core/crypto/crypto.js", "novnc/core/crypto/des.js", "novnc/core/crypto/dh.js", "novnc/core/crypto/md5.js", "novnc/core/crypto/rsa.js", "novnc/core/decoders/copyrect.js", "novnc/core/decoders/h264.js", "novnc/core/decoders/hextile.js", "novnc/core/decoders/jpeg.js", "novnc/core/decoders/raw.js", "novnc/core/decoders/rre.js", "novnc/core/decoders/tight.js", "novnc/core/decoders/tightpng.js", "novnc/core/decoders/zlib.js", "novnc/core/decoders/zrle.js", "novnc/core/deflator.js", "novnc/core/display.js", "novnc/core/encodings.js", "novnc/core/inflator.js", "novnc/core/input/domkeytable.js", "novnc/core/input/fixedkeys.js", "novnc/core/input/gesturehandler.js", "novnc/core/input/keyboard.js", "novnc/core/input/keysym.js", "novnc/core/input/keysymdef.js", "novnc/core/input/util.js", "novnc/core/input/vkeys.js", "novnc/core/input/xtscancodes.js", "novnc/core/ra2.js", "novnc/core/rfb.js", "novnc/core/util/browser.js", "novnc/core/util/cursor.js", "novnc/core/util/element.js", "novnc/core/util/events.js", "novnc/core/util/eventtarget.js", "novnc/core/util/int.js", "novnc/core/util/logging.js", "novnc/core/util/strings.js", "novnc/core/websock.js", "novnc/defaults.json", "novnc/mandatory.json", "novnc/package.json", "novnc/vendor/pako/lib/utils/common.js", "novnc/vendor/pako/lib/zlib/adler32.js", "novnc/vendor/pako/lib/zlib/constants.js", "novnc/vendor/pako/lib/zlib/crc32.js", "novnc/vendor/pako/lib/zlib/deflate.js", "novnc/vendor/pako/lib/zlib/gzheader.js", "novnc/vendor/pako/lib/zlib/inffast.js", "novnc/vendor/pako/lib/zlib/inflate.js", "novnc/vendor/pako/lib/zlib/inftrees.js", "novnc/vendor/pako/lib/zlib/messages.js", "novnc/vendor/pako/lib/zlib/trees.js", "novnc/vendor/pako/lib/zlib/zstream.js"];
+
+  const $ = (id) => document.getElementById(id);
+
+  /* 串行预热 noVNC 资源：限并发 4、单个失败重试 3 次。
+     飞牛 /app/ 走的是共享 CGI 桥，几十个并发请求会被判 502，
+     预热后浏览器有 max-age 缓存，iframe 内的 import 全部命中缓存。 */
+  async function prewarmAssets(onProgress) {
+    // 多轮收敛：每轮只重试仍然失败的，直到全部就绪（最多 5 轮）
+    let failures = 0;
+    for (let round = 0; round < 5; round++) {
+      failures = await prewarmPass(onProgress, round);
+      if (!failures) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return failures;
+  }
+
+  async function prewarmPass(onProgress, round) {
+    const queue = NOVNC_ASSETS.slice();
+    let done = 0;
+    let failed = 0;
+    async function fetchOne(path) {
+      const url = BASE + path;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await fetch(url, { cache: "force-cache" });
+          if (res.ok || res.status === 304) return true;
+        } catch (e) { /* 网络错误，重试 */ }
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      }
+      return false;
+    }
+    async function worker() {
+      while (queue.length) {
+        const path = queue.shift();
+        const ok = await fetchOne(path);
+        if (!ok) failed++;
+        done++;
+        if (onProgress) onProgress(done, NOVNC_ASSETS.length);
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker));
+    if (failed && round < 4) console.info(`[desktop] 资源预热第 ${round + 1} 轮：${failed} 个待重试`);
+    return failed;
+  }
+  $("back").href = BASE;
+  $("back").addEventListener("click", (event) => {
+    event.preventDefault();
+    location.href = BASE;
+  });
+
+  function setState(text, ok) {
+    $("state").textContent = text;
+    $("dot").className = "dot" + (ok ? " on" : "");
+    $("dotDot").className = "dot" + (ok ? " on" : "");
+  }
+
+  /* 悬浮钮：点开/点关；点外面或按 Esc 收起 */
+  const fabMenu = $("fabMenu");
+  const fabBtn = $("fabBtn");
+  let fabTimer = null;
+
+  function setMenu(open) {
+    fabMenu.hidden = !open;
+    fabBtn.setAttribute("aria-expanded", String(open));
+    clearTimeout(fabTimer);
+    if (open) {
+      syncQualityButtons();
+      fabTimer = setTimeout(() => setMenu(false), 8000);   // 6 秒没操作自动收起
+    }
+  }
+
+  fabBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setMenu(fabMenu.hidden);
+  });
+  fabMenu.addEventListener("click", (event) => event.stopPropagation());
+  document.addEventListener("click", () => setMenu(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setMenu(false);
+  });
+
+  let starting = false;
+  let viewLoaded = false;
+  let rebuiltOnce = false;   // 本页面生命周期内只允许自动重建一次
+
+  let connectedOnce = false;
+
+  /* 在 iframe 里注入约束样式：不管 noVNC 的缩放设置怎么变，
+     画布都不会超出窗口（等比缩放、超出部分裁掉）。 */
+  function constrainView(frame) {
+    try {
+      const doc = frame.contentWindow && frame.contentWindow.document;
+      if (!doc || !doc.head) return;
+      if (doc.getElementById("gd-fit-style")) return;
+      const style = doc.createElement("style");
+      style.id = "gd-fit-style";
+      style.textContent = `
+        html, body { overflow: hidden !important; margin: 0 !important; }
+        #noVNC_screen { overflow: hidden !important;
+          display: flex !important; align-items: center !important; justify-content: center !important; }
+        #noVNC_screen > canvas { max-width: 100% !important; max-height: 100% !important;
+          object-fit: contain !important; }
+      `;
+      doc.head.appendChild(style);
+    } catch (e) { /* 跨域等情况忽略 */ }
+  }
+
+  function loadView(delay) {
+    if (viewLoaded) return;
+    viewLoaded = true;
+    const go = () => {
+      $("view").src = viewUrl();
+      $("view").addEventListener("load", () => constrainView($("view")));
+      watchConnection();
+    };
+    if (delay) setTimeout(go, delay);
+    else go();
+  }
+
+  function logPreloadFailure(count) {
+    console.warn(`[desktop] ${count} 个界面资源预热失败，将交给浏览器重试`);
+  }
+
+  let viewReloads = 0;
+
+  // noVNC 的模块偶尔会 502（飞牛 /app/ 走共享 CGI 桥，突发并发会被判网关错误），
+  // 这里检测画布是否真的出来了：没有就带 new URL 重载（最多 3 次），
+  // 已成功加载的文件会被 max-age 缓存，所以每次重载都在收敛。
+  function ensureViewLoaded() {
+    const frame = $("view");
+    let doc = null;
+    try {
+      doc = frame.contentWindow && frame.contentWindow.document;
+    } catch (e) {
+      return true;
+    }
+    if (!doc || !doc.body) return true;
+    const canvas = doc.querySelector("canvas");
+    if (canvas) return true;
+    if (viewReloads >= 3) {
+      const errBox = doc.querySelector("#noVNC_fallback_errormsg");
+      const text = errBox ? (errBox.textContent || "").trim() : "";
+      setState(text ? `连接失败：${text}` : "界面没能加载", false);
+      return true;
+    }
+    viewReloads++;
+    setState(`正在重试加载界面（第 ${viewReloads} 次）…`, false);
+    frame.src = viewUrl() + "&retry=" + Date.now();
+    frame.addEventListener("load", () => constrainView(frame), { once: true });
+    return false;
+  }
+
+  // 视图挂上后 25 秒还连不上，就直接说明原因，而不是让人一直看转圈
+  function watchConnection() {
+    const started = Date.now();
+    let checkedView = false;
+    const timer = setInterval(async () => {
+      if (!checkedView && Date.now() - started > 4000) {
+        checkedView = true;
+        ensureViewLoaded();
+      } else if (checkedView && Date.now() - started > 9000 && viewReloads > 0 && viewReloads < 3) {
+        ensureViewLoaded();   // 上一轮重载后仍没画布，继续收敛
+      }
+      if (connectedOnce) { clearInterval(timer); return; }
+      const data = await fetchState();
+      if (data && data.clients > 0) {
+        connectedOnce = true;
+        clearInterval(timer);
+        $("tip").className = "tip";
+        setState(`已连接 ${data.geometry || data.display}`, true);
+        return;
+      }
+      if (Date.now() - started > 25000) {
+        clearInterval(timer);
+        setState("连接没有建立", false);
+        const tip = $("tip");
+        tip.className = "tip show";
+        tip.textContent = "25 秒内没有建立到桌面的连接。常见原因："
+          + "① 当前访问链路不支持 WebSocket（反向代理没转发 Upgrade），"
+          + "② 桌面会话已经空闲关闭。可以先用内网地址对比一下，再点悬浮钮「重连桌面」。";
+      }
+    }, 2000);
+  }
+
+  async function fetchState() {
+    try {
+      const res = await fetch(`${BASE}api/desktop`, { cache: "no-store" });
+      const payload = await res.json();
+      return payload && payload.data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // 与后端 sanitize_geometry 完全一致的裁剪：偶数、1024x600 – 2560x1600
+  function clampSize(w, h) {
+    let width = Math.round(Number(w) || 0);
+    let height = Math.round(Number(h) || 0);
+    width = Math.max(1024, Math.min(2560, width - (width % 2)));
+    height = Math.max(600, Math.min(1600, height - (height % 2)));
+    return { width, height };
+  }
+
+  function wantedSize() {
+    return clampSize(window.innerWidth, window.innerHeight);
+  }
+
+  function geometryMatches(geometry) {
+    const [w, h] = String(geometry || "").split("x").map(Number);
+    const want = wantedSize();
+    if (!w || !h) return false;
+    return Math.abs(w - want.width) <= 8 && Math.abs(h - want.height) <= 8;
+  }
+
+  async function postJson(pathname, payload) {
+    try {
+      const res = await fetch(BASE + pathname, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await res.json();
+      return (data && data.data) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function probe() {
+    const data = await fetchState();
+    if (!data || !data.running) {
+      setState("桌面未启动", false);
+      return null;
+    }
+    setState(`已连接 ${data.geometry || data.display || ""}`.trim(), true);
+    $("tip").className = "tip";
+    return data;
+  }
+
+  // 等待会话就绪（后端切换要重启引擎，期间会返回 busy）
+  async function waitReady(seconds) {
+    const deadline = Date.now() + seconds * 1000;
+    while (Date.now() < deadline) {
+      const data = await probe();
+      if (data && data.running && !data.busy) return data;
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    return null;
+  }
+
+  async function ensureSession(force) {
+    if (starting) return;
+    const size = wantedSize();
+    const state = await fetchState();
+
+    if (state && state.running && !force && geometryMatches(state.geometry)) {
+      setState(`已连接 ${state.geometry}`, true);
+      $("tip").className = "tip";
+      loadView();
+      return;
+    }
+
+    if (rebuiltOnce) {
+      // 已经重建过一次还不行：直接把视图挂上，并把真实状态说清楚
+      setState(state && state.geometry ? `已连接 ${state.geometry}` : "桌面未就绪", !!(state && state.running));
+      loadView();
+      return;
+    }
+    rebuiltOnce = true;
+    starting = true;
+    setState("正在启动桌面会话…", false);
+    $("tip").className = "tip show";
+    $("tip").textContent = `正在按窗口尺寸 ${size.width}×${size.height} 准备桌面，`
+      + "需要把引擎切到窗口模式，约 5–10 秒；下载任务不会丢。";
+    try {
+      const running = !!(state && state.running);
+      // 已在运行但尺寸不符 → resize；否则 start（都带尺寸）
+      let result = await postJson(running ? "api/desktop/resize" : "api/desktop/start", size);
+      // 后端正忙（busy）时再补一次
+      if (result && result.busy) {
+        await waitReady(30);
+        result = await postJson("api/desktop/resize", size);
+      }
+      const ready = await waitReady(120);
+      if (ready) {
+        setState("正在准备界面资源…", true);
+        const failedCount = await prewarmAssets((done, total) => {
+          setState(`正在准备界面资源 ${done}/${total}`, true);
+        });
+        if (failedCount) logPreloadFailure(failedCount);
+        $("tip").className = "tip";
+        setState(`已连接 ${ready.geometry}`, true);
+        viewLoaded = false;
+        loadView(1200);
+        return;
+      }
+      $("tip").className = "tip show";
+      $("tip").textContent = "桌面会话没能启动，看看应用日志，或点悬浮钮里的「重连桌面」再试一次。";
+    } finally {
+      starting = false;
+    }
+  }
+
+  function syncQualityButtons() {
+    document.querySelectorAll("[data-quality]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.quality === quality));
+    });
+  }
+
+  function applyQuality(next) {
+    if (!QUALITY_PRESETS[next] || next === quality) return;
+    quality = next;
+    try { localStorage.setItem("gd-quality", quality); } catch (e) { /* 忽略 */ }
+    syncQualityButtons();
+    setState(`已切换到「${QUALITY_PRESETS[quality].label}」`, true);
+    viewLoaded = false;
+    viewReloads = 0;
+    connectedOnce = false;
+    loadView();
+  }
+
+  document.querySelectorAll("[data-quality]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyQuality(btn.dataset.quality);
+      setMenu(false);
+    });
+  });
+  syncQualityButtons();
+
+  $("fit").addEventListener("click", async () => {
+    setMenu(false);
+    await ensureSession(true);
+  });
+
+  $("reload").addEventListener("click", async () => {
+    setMenu(false);
+    const state = await probe();
+    if (!state) { await ensureSession(); return; }
+    viewLoaded = false;
+    $("view").src = "about:blank";
+    loadView();
+  });
+
+  $("exit").addEventListener("click", async () => {
+    setState("正在关闭桌面会话…", false);
+    try {
+      await fetch(`${BASE}api/desktop/stop`, { method: "POST" });
+    } catch (e) { /* 关闭不管成败 */ }
+    if (window.parent && window.parent !== window) {
+      location.href = BASE;      // 在飞牛窗口里：直接切回控制台
+    } else {
+      window.close();
+      setTimeout(() => { location.href = BASE; }, 300);
+    }
+  });
+  ensureSession();
+  setInterval(() => { probe(); }, 8000);
+
+  // 窗口大小变化：等停手 1.2 秒后按新尺寸重建（虚拟屏 = 视口，天然不溢出）
+  let resizeTimer = null;
+  let lastRebuild = 0;
+  let resizeRebuilds = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(async () => {
+      if (resizeRebuilds >= 4 || Date.now() - lastRebuild < 8000) return;
+      const state = await fetchState();
+      if (!state || !state.running || state.busy) return;
+      if (geometryMatches(state.geometry)) return;
+      resizeRebuilds++;
+      lastRebuild = Date.now();
+      setState("窗口尺寸变了，正在按新尺寸重建…", true);
+      viewLoaded = false;
+      viewReloads = 0;
+      connectedOnce = false;
+      await ensureSession(true);
+    }, 1200);
+  });
+
+  function toastStyleHint() {
+    setState("窗口尺寸变了，可点悬浮钮里的「适配窗口大小」", true);
+    const tip = $("tip");
+    tip.className = "tip show";
+    tip.textContent = "窗口尺寸变了。点右下角悬浮钮 →「适配窗口大小」可以按新尺寸重建"
+      + "（会重启引擎约 10 秒，任务不丢）。";
+  }
+</script>
+</body>
+</html>

@@ -19,3 +19,4 @@ docs/*.png
 *.tmp
 __pycache__/
 *.pyc
+docs/index-1.1.5.html
