@@ -1,0 +1,6 @@
+#!/bin/bash
+### 安装完成：解压 Ghost Downloader 运行时并写入初始配置（失败要写 TRIM_TEMP_LOGFILE）
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+bash "${HERE}/main" prepare
+exit $?

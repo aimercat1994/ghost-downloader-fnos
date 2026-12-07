@@ -1,0 +1,8 @@
+#!/bin/bash
+### 应用设置变更（含管理员新增/移除授权目录）后由系统调用。
+### 这里必须重启网页控制台，否则新下发的 TRIM_DATA_ACCESSIBLE_PATHS 不会生效。
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+bash "${HERE}/main" prepare || exit 0
+bash "${HERE}/main" restart-console || exit 0
+exit 0

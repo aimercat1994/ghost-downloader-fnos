@@ -1,0 +1,6 @@
+#!/bin/bash
+### 卸载：停掉进程，运行时目录随应用数据一起由系统清理
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+bash "${HERE}/main" stop >/dev/null 2>&1
+exit 0

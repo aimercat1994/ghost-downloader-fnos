@@ -1,0 +1,14 @@
+{
+    ".url": {
+        "ghost-downloader.Application": {
+            "title": "Ghost 下载器",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/ghost-downloader",
+            "gatewaySocket": "app.sock",
+            "url": "/app/ghost-downloader",
+            "allUsers": true
+        }
+    }
+}

@@ -1,0 +1,21 @@
+# 运行时（62 MB，构建前用 tools/update-gd.sh 下载）
+app/payload/gd.tar.xz
+app/payload/VERSION
+
+# 构建产物
+*.fpk
+
+# vendor 的 noVNC（9 MB，用 tools/fetch-novnc.sh 拉取）
+app/www/novnc/
+
+# 图标由 tools/gen_icons.py 生成
+ICON.PNG
+ICON_256.PNG
+app/ui/images/icon_*.png
+
+# 过程产物
+docs/*.png
+*.bak
+*.tmp
+__pycache__/
+*.pyc
