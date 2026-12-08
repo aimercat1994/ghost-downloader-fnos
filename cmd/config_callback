@@ -1,8 +1,17 @@
 #!/bin/bash
 ### 应用设置变更（含管理员新增/移除授权目录）后由系统调用。
-### 这里必须重启网页控制台，否则新下发的 TRIM_DATA_ACCESSIBLE_PATHS 不会生效。
+### 这里必须重启网页控制台：新下发的 TRIM_DATA_ACCESSIBLE_PATHS 只有新进程才读得到。
+### 失败要写 TRIM_TEMP_LOGFILE 再以非 0 退出，否则飞牛会显示「配置已保存」而实际没生效。
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-bash "${HERE}/main" prepare || exit 0
-bash "${HERE}/main" restart-console || exit 0
+
+report_failure() {
+    local message="$1"
+    echo "${message}" >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - ERROR: ${message}" >> "${TRIM_PKGVAR:-/tmp}/info.log" 2>/dev/null
+    exit 1
+}
+
+bash "${HERE}/main" prepare || report_failure "准备运行时失败，授权目录未生效，详见 info.log"
+bash "${HERE}/main" restart-console || report_failure "重启网页控制台失败，授权目录可能未生效，详见 info.log"
 exit 0

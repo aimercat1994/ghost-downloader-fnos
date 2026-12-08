@@ -37,8 +37,6 @@ if [ "$MODE" = "pack" ]; then
     NEXT="$(python3 -c "p=(sys.argv[1].split('.')+['0']*3)[:3]; p[2]=str(int(p[2])+1); print('.'.join(p))" "$VER" 2>/dev/null || true)"
     if [ -n "${NEXT:-}" ]; then
         sed -i "s/^version *=.*/version               = $NEXT/" "$PROJECT/manifest"
-        sed -i "s/^VERSION = os.environ.get(\"TRIM_APPVER\") or \".*\"/VERSION = os.environ.get(\"TRIM_APPVER\") or \"$NEXT\"/" \
-            "$PROJECT/app/server/main.py"
         log "版本 $VER → $NEXT"
     fi
     ( cd "$PROJECT" && fnpack build --nosign )
@@ -80,6 +78,8 @@ if [ "$RESTART" = "1" ]; then
     sleep 2
     appcenter-cli start "$APPNAME" >/dev/null 2>&1 || true
     sleep 18
+    appcenter-cli status "$APPNAME" >/dev/null 2>&1 \
+        || die "重启后应用状态异常，见 $PKGVAR/info.log"
     appcenter-cli list 2>/dev/null | grep "$APPNAME" || true
     tail -n 4 "$PKGVAR/info.log" 2>/dev/null || true
 fi

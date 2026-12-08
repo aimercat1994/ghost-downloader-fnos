@@ -215,6 +215,8 @@
 
   let starting = false;
   let viewLoaded = false;
+  let lastApiError = "";
+  let watchTimer = null;   // 连接看门狗单例，避免多次 loadView 叠加计时器
   let rebuiltOnce = false;   // 本页面生命周期内只允许自动重建一次
 
   let connectedOnce = false;
@@ -286,6 +288,7 @@
 
   // 视图挂上后 25 秒还连不上，就直接说明原因，而不是让人一直看转圈
   function watchConnection() {
+    if (watchTimer) clearInterval(watchTimer);   // 单例：先清掉上一轮
     const started = Date.now();
     let checkedView = false;
     const timer = setInterval(async () => {
@@ -309,19 +312,28 @@
         setState("连接没有建立", false);
         const tip = $("tip");
         tip.className = "tip show";
-        tip.textContent = "25 秒内没有建立到桌面的连接。常见原因："
+        tip.textContent = (lastApiError ? `接口返回：${lastApiError}。` : "")
+          + "25 秒内没有建立到桌面的连接。常见原因："
           + "① 当前访问链路不支持 WebSocket（反向代理没转发 Upgrade），"
           + "② 桌面会话已经空闲关闭。可以先用内网地址对比一下，再点悬浮钮「重连桌面」。";
       }
     }, 2000);
+    watchTimer = timer;
   }
 
   async function fetchState() {
     try {
       const res = await fetch(`${BASE}api/desktop`, { cache: "no-store" });
-      const payload = await res.json();
-      return payload && payload.data;
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload || payload.ok === false) {
+        // 401 未登录 / 503 会话未启动 都不该被当成「没启动」去触发 start
+        lastApiError = (payload && payload.error) || `HTTP ${res.status}`;
+        return null;
+      }
+      lastApiError = "";
+      return payload.data;
     } catch (e) {
+      lastApiError = e && e.message ? e.message : "网络错误";
       return null;
     }
   }
@@ -353,9 +365,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload || {}),
       });
-      const data = await res.json();
-      return (data && data.data) || null;
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok === false) {
+        lastApiError = (data && data.error) || `HTTP ${res.status}`;
+        return null;
+      }
+      lastApiError = "";
+      return data.data || null;
     } catch (e) {
+      lastApiError = e && e.message ? e.message : "网络错误";
       return null;
     }
   }
@@ -478,7 +496,11 @@
   $("exit").addEventListener("click", async () => {
     setState("正在关闭桌面会话…", false);
     try {
-      await fetch(`${BASE}api/desktop/stop`, { method: "POST" });
+      await fetch(`${BASE}api/desktop/stop`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
     } catch (e) { /* 关闭不管成败 */ }
     if (window.parent && window.parent !== window) {
       location.href = BASE;      // 在飞牛窗口里：直接切回控制台

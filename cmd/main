@@ -122,6 +122,8 @@ payload_version() {
 }
 
 prepare() {
+    command -v python3 >/dev/null 2>&1 \
+        || fail "缺少 python3（控制台与配置合并依赖它），请确认系统环境完整"
     mkdir -p "${GDDIR}" "${GDHOME}" "${PKGVAR}/bin" "${GDHOME}/run" \
         "${GDHOME}/.local/share" 2>/dev/null
     # 标记里同时带上"应用版本 + 运行时版本"，这样只换 tar.xz 也能触发重新解压
@@ -130,10 +132,19 @@ prepare() {
     [ -f "${GDDIR}/.version" ] && have="$(cat "${GDDIR}/.version" 2>/dev/null)"
     if [ ! -x "${GD_BIN}" ] || [ "${have}" != "${want}" ]; then
         [ -f "${PAYLOAD}" ] || fail "应用包缺少运行时文件 ${PAYLOAD}"
+        # 引擎还在跑时重建运行时目录会让它读不到文件，宁可失败让用户先停应用
+        if [ -n "$(engine_pids | head -n 1)" ]; then
+            fail "下载引擎正在运行，不能重建运行时目录。请先在应用中心停止应用再重试。"
+        fi
         log_msg "解压 Ghost Downloader 运行时 (${want}) ..."
         rm -rf "${GDDIR}"
         mkdir -p "${GDDIR}" || fail "无法创建 ${GDDIR}"
-        tar -xJf "${PAYLOAD}" -C "${GDDIR}" >> "${INFO_LOG}" 2>&1 || fail "解压运行时失败（磁盘空间不足？）"
+        # 拒绝绝对路径与 .. 成员（生命周期脚本可能以 root 运行）
+        if tar -tJf "${PAYLOAD}" 2>/dev/null | grep -Eq '(^/|\.\./)'; then
+            fail "运行时包包含非法路径成员（绝对路径或 ..）"
+        fi
+        tar -xJf "${PAYLOAD}" -C "${GDDIR}" --no-same-owner >> "${INFO_LOG}" 2>&1 \
+            || fail "解压运行时失败（磁盘空间不足？）"
         chmod +x "${GD_BIN}" 2>/dev/null
         printf '%s' "${want}" > "${GDDIR}/.version"
         [ -x "${GD_BIN}" ] || fail "运行时解压后不可执行"
@@ -271,6 +282,7 @@ stop_process() {
     case "${pid_file}" in
         *console*) extra="$(console_pids)" ;;
         *gd*) extra="$(engine_pids)" ;;
+        *xvnc*) extra="$(pgrep -f "Xvnc ${XVNC_DISPLAY} " 2>/dev/null || true)" ;;
     esac
     for other in ${extra}; do
         [ "${other}" = "${pid}" ] && continue

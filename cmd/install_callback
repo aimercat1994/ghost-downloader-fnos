@@ -2,5 +2,7 @@
 ### 安装完成：解压 Ghost Downloader 运行时并写入初始配置（失败要写 TRIM_TEMP_LOGFILE）
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 全新安装：清掉热替换遗留的版本标记，让控制台显示 manifest 里的版本
+rm -f "${TRIM_PKGVAR}/version.txt" 2>/dev/null
 bash "${HERE}/main" prepare
 exit $?

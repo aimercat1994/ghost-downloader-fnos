@@ -660,9 +660,9 @@ def _desktop_start_locked(geometry: str) -> dict:
             _desktop["geometry"] = geometry
             _desktop["startedAt"] = time.time()
             _desktop["lastSeen"] = time.time()
-        write_window_geometry(geometry)
-        # 把引擎搬到窗口模式（GD 不能切显示，只能重启；任务进度会从 tasks.jsonl 恢复）
+        # 先停引擎再写几何：GD 退出时会回写 UserConfig，顺序反了会被它覆盖
         stop_engine()
+        write_window_geometry(geometry)
         if not start_engine(display_override=VNC_DISPLAY):
             with _desktop_lock:
                 _desktop["display"] = ""
@@ -851,9 +851,19 @@ def relax_permissions(task: dict) -> None:
         return
     _FIXED_TASKS.add(task_id)
     folder = Path(str(task.get("outputFolder") or ""))
-    target = folder / str(task.get("name") or "")
+    roots = available_roots()
+    try:
+        folder_r = folder.resolve()
+        if not any(folder_r == root or root in folder_r.parents for root in roots):
+            return          # 不在授权目录内，绝不动权限
+        name = str(task.get("name") or "")
+        target = (folder_r / name).resolve()
+        if folder_r not in target.parents and target != folder_r:
+            target = folder_r   # 任务名带 ../ 时退回目录本身
+    except OSError:
+        return
     if not target.exists():
-        target = folder
+        target = folder_r
     try:
         paths = [target, *target.rglob("*")] if target.is_dir() else [target]
     except OSError:
@@ -986,21 +996,26 @@ def save_settings(body: dict) -> dict:
 
     needs_restart = bool(changed)
     backup = None
+    write_error = None
     if pending:
         if needs_restart:
             stop_engine()          # GD 退出时会回写配置，先停再写
-        if USER_CONFIG.exists():
-            backup = USER_CONFIG.with_suffix(".json.bak")
-            try:
-                shutil.copyfile(USER_CONFIG, backup)
-            except OSError:
-                backup = None
-        for item in pending:
-            config.setdefault(item["section"], {})[item["key"]] = item["value"]
-        USER_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        tmp = USER_CONFIG.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(config, ensure_ascii=False, indent=4), encoding="utf-8")
-        os.replace(tmp, USER_CONFIG)
+        try:
+            if USER_CONFIG.exists():
+                backup = USER_CONFIG.with_suffix(".json.bak")
+                try:
+                    shutil.copyfile(USER_CONFIG, backup)
+                except OSError:
+                    backup = None
+            for item in pending:
+                config.setdefault(item["section"], {})[item["key"]] = item["value"]
+            USER_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+            tmp = USER_CONFIG.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(config, ensure_ascii=False, indent=4), encoding="utf-8")
+            os.replace(tmp, USER_CONFIG)
+        except OSError as error:
+            write_error = error
+            log(f"[settings] 写配置失败: {error!r}")
 
     if console_incoming:
         console = console_settings()
@@ -1018,12 +1033,16 @@ def save_settings(body: dict) -> dict:
         CONSOLE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         CONSOLE_CONFIG.write_text(json.dumps(console, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # 只要停过引擎（无论写配置成功与否）就必须拉回来，否则下载会一直停摆
     restarted = False
     warning = ""
     if needs_restart:
         restarted = start_engine()
         if not restarted:
-            warning = "配置已写入，但下载引擎没起来，请在应用中心把应用重启一次"
+            warning = "下载引擎没起来，请在应用中心把应用重启一次"
+    if write_error is not None:
+        _ENGINE_VERSION.clear()
+        raise GHDError(f"写入配置失败：{write_error}")
     _ENGINE_VERSION.clear()
     return {"changed": changed, "restarted": restarted, "warning": warning,
             "backup": str(backup) if backup else "", "settings": read_settings()}
@@ -1124,7 +1143,7 @@ def _cached_file(path: Path):
         data = path.read_bytes()
     except OSError:
         return None, ""
-    etag = f'"{hash(data) & 0xFFFFFFFF:x}-{len(data)}"'
+    etag = '"%s"' % hashlib.md5(data).hexdigest()[:16]
     with _FILE_CACHE_LOCK:
         if len(_FILE_CACHE) > 512:
             _FILE_CACHE.clear()
@@ -1211,6 +1230,26 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return bool((self.headers.get("X-Trim-Userid") or "").strip())
 
+    def same_origin(self) -> bool:
+        """挡住跨站发起的简单请求（CSRF）。
+
+        现在浏览器都会带 Sec-Fetch-Site：跨站是 cross-site，地址栏直开是 none。
+        没有该头的老客户端再用 Origin 兜底；两者都没有（curl/本地脚本）放行。
+        """
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site:
+            return site in ("same-origin", "same-site", "none")
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin or origin == "null":
+            return not origin
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            return True
+        try:
+            return origin.split("://", 1)[-1].rstrip("/") == host.rstrip("/")
+        except (AttributeError, IndexError):
+            return False
+
     def read_body(self) -> dict:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -1232,6 +1271,9 @@ class Handler(BaseHTTPRequestHandler):
     # ---- 路由 ----
     def do_GET(self):  # noqa: N802 - 基类签名
         path = self.route_path()
+        if not self.same_origin():
+            self.send_json({"ok": False, "error": "跨站请求被拒绝"}, 403)
+            return
         if not self.authorized():
             self.send_json({"ok": False, "error": "未登录"}, 401)
             return
@@ -1282,10 +1324,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": str(error)}, 400)
         except Exception as error:  # noqa: BLE001 - 兜底，避免服务被单次请求打挂
             log(f"GET {path} 异常: {error!r}")
-            self.send_json({"ok": False, "error": f"服务内部错误：{error}"}, 500)
+            self.send_json({"ok": False, "error": "服务内部错误，请查看引擎日志"}, 500)
 
     # ---- WebSocket → VNC ----
     def handleWebSocket(self) -> None:
+        if not self.same_origin():
+            self.send_json({"ok": False, "error": "跨站请求被拒绝"}, 403)
+            return
         if not self.authorized():
             self.send_json({"ok": False, "error": "未登录"}, 401)
             return
@@ -1380,6 +1425,8 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             upstream.close()
 
+    MAX_WS_FRAME = 1024 * 1024   # RFB 客户端→服务端的键鼠/剪贴板帧远小于 1 MB
+
     def readWsFrame(self):
         header = self.rfile.read(2)
         if not header or len(header) < 2:
@@ -1392,6 +1439,12 @@ class Handler(BaseHTTPRequestHandler):
             length = int.from_bytes(self.rfile.read(2), "big")
         elif length == 127:
             length = int.from_bytes(self.rfile.read(8), "big")
+        # 先卡上限再读：否则客户端声明 2^63 长度会让我们一直读到 OOM
+        if length > self.MAX_WS_FRAME:
+            log(f"[ws] 拒绝超长帧 {length} 字节")
+            return None
+        if opcode >= 0x8 and not masked:
+            return None
         mask = self.rfile.read(4) if masked else b"\x00\x00\x00\x00"
         payload = self.rfile.read(length) if length else b""
         if len(payload) < length:
@@ -1402,6 +1455,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802 - 基类签名
         path = self.route_path()
+        if not self.same_origin():
+            self.send_json({"ok": False, "error": "跨站请求被拒绝"}, 403)
+            return
         if not self.authorized():
             self.send_json({"ok": False, "error": "未登录"}, 401)
             return
@@ -1434,7 +1490,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": False, "error": str(error)}, 400)
         except Exception as error:  # noqa: BLE001
             log(f"POST {path} 异常: {error!r}")
-            self.send_json({"ok": False, "error": f"服务内部错误：{error}"}, 500)
+            self.send_json({"ok": False, "error": "服务内部错误，请查看引擎日志"}, 500)
 
 
 class Server(ThreadingMixIn, UnixStreamServer):

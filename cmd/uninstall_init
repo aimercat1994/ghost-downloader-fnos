@@ -1,5 +1,5 @@
 #!/bin/bash
-
-### This script is called after the user uninstalls the application.
-
+### 卸载前（文件尚未移除，main 仍可用）先把进程停干净，避免引擎/Xvnc 变孤儿
+HERE="$(cd "$(dirname "$0")" && pwd)"
+bash "${HERE}/main" stop >/dev/null 2>&1 || true
 exit 0

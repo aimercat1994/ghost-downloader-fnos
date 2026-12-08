@@ -1,6 +1,5 @@
 #!/bin/bash
-### 卸载：停掉进程，运行时目录随应用数据一起由系统清理
-
+### 卸载后兜底：正常已在 uninstall_init 停过，这里只做残留清理
 HERE="$(cd "$(dirname "$0")" && pwd)"
-bash "${HERE}/main" stop >/dev/null 2>&1
+bash "${HERE}/main" stop >/dev/null 2>&1 || true
 exit 0

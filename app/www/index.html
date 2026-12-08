@@ -839,6 +839,7 @@ let busyAdd = false;
 // 页面可能被打开成 /app/ghost-downloader（无尾斜杠），相对路径会落到 /app/api/... 而 404
 const BASE = (() => {
   const p = location.pathname.replace(/\/+$/, "");
+  if (p.endsWith(".html")) return p.slice(0, p.lastIndexOf("/")) + "/";
   return p + "/";
 })();
 
@@ -897,8 +898,9 @@ function fmtSize(bytes) {
 
 function splitSize(bytes) {
   const text = fmtSize(bytes);
-  const [value, unit] = text.split(" ");
-  return { value, unit };
+  const parts = text.split(" ");
+  if (parts.length < 2) return { value: parts[0] || "—", unit: "" };
+  return { value: parts[0], unit: parts[1] };
 }
 
 function statusLabel(s) {
@@ -1428,9 +1430,16 @@ themeQuery.addEventListener("change", () => {
 applyTheme(document.documentElement.dataset.themeMode || "auto", false);
 
 /* ── 请求 ─────────────────────────────────────────────── */
+let refreshInFlight = false;
+
 async function refresh() {
+  // 单飞：轮询、操作后刷新可能同时触发，堆积的旧响应会让进度回跳
+  if (refreshInFlight) return;
+  refreshInFlight = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const data = await api("api/overview");
+    const data = await api("api/overview", { signal: controller.signal });
     const box = $("statusBox");
     box.className = "status " + (data.daemon.running ? "on" : "off");
     $("statusText").textContent = data.daemon.running ? "引擎运行中" : "引擎未运行";
@@ -1445,9 +1454,13 @@ async function refresh() {
     renderTasks(data.tasks || []);
     renderUpdate(data.update);
   } catch (err) {
+    if (err && err.name === "AbortError") return;   // 超时不打扰用户
     $("statusBox").className = "status off";
     $("statusText").textContent = "无法连接后端";
     banner(err.message);
+  } finally {
+    clearTimeout(timeout);
+    refreshInFlight = false;
   }
 }
 
@@ -1471,7 +1484,7 @@ async function addTask() {
     });
     const ok = (data.added || []).length;
     const bad = (data.failed || []).length;
-    $("urls").value = "";
+    if (ok > 0) $("urls").value = "";   // 全部失败时保留输入，方便改完重试
     const why = bad ? friendlyError(((data.failed[0] || {}).error || {}).message) : "";
     const kind = bad && !ok ? "err" : (bad ? "warn" : "ok");
     const text = bad
@@ -1514,7 +1527,7 @@ function askDelete(ids) {
 
     dialog.hidden = false;
     const previous = document.activeElement;
-    (unfinished > 0 ? $("dlgWithFiles") : $("dlgCancel")).focus();
+    $("dlgCancel").focus();   // 默认落在取消：回车不再误删半成品
 
     const close = (choice) => {
       dialog.hidden = true;
@@ -1598,6 +1611,9 @@ async function applyUpdate() {
     renderUpdate(await api("api/update/apply", { method: "POST" }));
   } catch (err) {
     toast("更新失败：" + err.message, "err");
+  } finally {
+    const b = $("updateBtn");
+    if (b) b.disabled = false;
   }
 }
 
