@@ -99,6 +99,7 @@ def engine_env(display: str = "") -> dict:
 _log_lock = threading.Lock()
 _FIXED_TASKS: set[str] = set()
 _ENGINE_VERSION: list[str] = []
+_ORIGIN_PROBE_LOGGED = False   # 网关转发请求的请求头只记录一次，避免刷日志
 
 
 def log(message: str) -> None:
@@ -1231,24 +1232,28 @@ class Handler(BaseHTTPRequestHandler):
         return bool((self.headers.get("X-Trim-Userid") or "").strip())
 
     def same_origin(self) -> bool:
-        """挡住跨站发起的简单请求（CSRF）。
+        """挡住跨站请求（CSRF）。
 
-        现在浏览器都会带 Sec-Fetch-Site：跨站是 cross-site，地址栏直开是 none。
-        没有该头的老客户端再用 Origin 兜底；两者都没有（curl/本地脚本）放行。
+        只信 Sec-Fetch-Site：浏览器明确说 cross-site 才拒绝。飞牛的 trim_http_cgi
+        网关会把请求重写成一条本地请求再转给应用，Sec-Fetch-* 会被剥掉、Host 也可能
+        被改写，此时 Origin 与 Host 天然对不上；早先按 Origin==Host 兜底，结果网关
+        转发的所有 POST（加任务、存设置、检查更新）都被判成跨站而 403。
+        没有 Sec-Fetch-Site 时不再用 Origin/Host 猜，交给网关鉴权（X-Trim-Userid）
+        兜底；另外控制台 POST 一律 Content-Type: application/json，跨站会先触发
+        预检（OPTIONS 未实现），本身也构不成简单请求。
         """
+        global _ORIGIN_PROBE_LOGGED
         site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
         if site:
-            return site in ("same-origin", "same-site", "none")
-        origin = (self.headers.get("Origin") or "").strip()
-        if not origin or origin == "null":
-            return not origin
-        host = (self.headers.get("Host") or "").strip()
-        if not host:
+            if site not in ("same-origin", "same-site", "none"):
+                log(f"[csrf] 拒绝 {self.command} {self.path}: Sec-Fetch-Site={site}")
+                return False
             return True
-        try:
-            return origin.split("://", 1)[-1].rstrip("/") == host.rstrip("/")
-        except (AttributeError, IndexError):
-            return False
+        if not _ORIGIN_PROBE_LOGGED:
+            _ORIGIN_PROBE_LOGGED = True
+            log(f"[csrf] 网关未转发 Sec-Fetch-Site；origin={self.headers.get('Origin')!r} "
+                f"host={self.headers.get('Host')!r} referer={self.headers.get('Referer')!r}")
+        return True
 
     def read_body(self) -> dict:
         try:

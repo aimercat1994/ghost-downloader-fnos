@@ -34,7 +34,7 @@ die() { printf '\033[31m错误:\033[0m %s\n' "$*" >&2; exit 1; }
 
 if [ "$MODE" = "pack" ]; then
     VER="$(sed -n 's/^version *= *//p' "$PROJECT/manifest" | head -n 1)"
-    NEXT="$(python3 -c "p=(sys.argv[1].split('.')+['0']*3)[:3]; p[2]=str(int(p[2])+1); print('.'.join(p))" "$VER" 2>/dev/null || true)"
+    NEXT="$(python3 -c "import sys; p=(sys.argv[1].split('.')+['0']*3)[:3]; p[2]=str(int(p[2])+1); print('.'.join(p))" "$VER" 2>/dev/null || true)"
     if [ -n "${NEXT:-}" ]; then
         sed -i "s/^version *=.*/version               = $NEXT/" "$PROJECT/manifest"
         log "版本 $VER → $NEXT"

@@ -1,5 +1,5 @@
 appname               = ghost-downloader
-version               = 1.6.2
+version               = 1.6.4
 display_name          = Ghost 下载器
 desc                  = 无头运行 Ghost Downloader + 轻量网页控制台。支持 HTTP/HTTPS、磁力/BT、FTP、m3u8、YouTube、B站，从飞牛桌面图标直接打开网页面板加任务、看进度。
 platform              = x86
