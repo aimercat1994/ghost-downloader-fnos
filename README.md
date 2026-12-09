@@ -7,7 +7,7 @@
 
 | 模块 | 说明 |
 |---|---|
-| 下载引擎 | Ghost Downloader v4.6.5，以应用用户运行，配置与任务存在 `@appdata`，默认下载目录是数据共享目录 |
+| 下载引擎 | Ghost Downloader v4.6.6，以应用用户运行，配置与任务存在 `@appdata`，默认下载目录是数据共享目录 |
 | 网页控制台 `/app/ghost-downloader` | 加任务、进度、暂停/继续、勾选批量删除、三档筛选、深浅色主题、引擎日志 |
 | 设置面板 | 默认目录 / 并发数 / 分片数 / 限速 / 同名策略 / 保留 mtime / 证书校验 / 刷新间隔，写入 GD 的 `UserConfig.json` |
 | 底层更新 | 控制台里检查并原地替换 GD 运行时（下载 → 校验 → 解压 → 换目录 → 重启引擎 → 同步 payload），失败自动回滚 |
@@ -40,9 +40,9 @@ cd ghost-downloader-fnos
 
 # 1) 拉 Ghost Downloader 运行时（约 62 MB，写入 app/payload/）
 curl -fL -o /tmp/gd.tar.xz \
-  https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v4.6.5/Ghost-Downloader-v4.6.5-Linux-x86_64.tar.xz
+  https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/download/v4.6.6/Ghost-Downloader-v4.6.6-Linux-x86_64.tar.xz
 mkdir -p app/payload && mv /tmp/gd.tar.xz app/payload/gd.tar.xz
-echo -n 4.6.5 > app/payload/VERSION
+echo -n 4.6.6 > app/payload/VERSION
 
 # 2) 拉 noVNC 静态文件（约 9 MB）
 ./tools/fetch-novnc.sh
